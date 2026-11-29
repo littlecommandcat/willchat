@@ -8,7 +8,7 @@
 
 config.example.py -> config.py
 
-```ini
+```bash
 pip install -r requirements.txt
 ```
 
@@ -22,6 +22,6 @@ BASE_URL = "http://localhost:8080"
 
 python >= 3.12
 
-```ini
+```bash
 python app.py
 ```

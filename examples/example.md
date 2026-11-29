@@ -14,7 +14,7 @@ python auth\login.py
 
 ## 安裝需求
 
-```ini
+```bash
 pip install -r requirements.txt
 ```
 
