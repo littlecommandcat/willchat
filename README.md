@@ -2,17 +2,17 @@
 
 See examples [here](examples/example.md)
 
-# Requirements
+## Requirements
 
-```ini
+```bash
 go mod download
 ```
 
-# Build
+## Build
 
-`build/<system>.bat` and output at `bin/<system>.exe`
+`build/linux.sh` or `build-windows.bat` and output at `bin/<system>`
 
-# Docker
+## Docker
 
 Install Docker with Docker Compose support (on Windows, use Docker Desktop with Linux containers), then run from the repository root:
 
@@ -42,16 +42,34 @@ docker compose down
 docker compose down -v
 ```
 
-# References
+## Apps
 
-## Gin
+- [Web](/apps/web/) (Still empty)
+  - [md](/apps/web/README.md)
+
+- [Desktop](/apps/desktop/)
+  - [Python](/apps/desktop/python/)
+  - [Rust](/apps/desktop/rust/)
+
+- [Example](/examples/)
+  - [auth](/examples/auth/)
+  - [chat](/examples/chat/)
+  - [client](/examples/client/)
+  - [groups](/examples/groups/)
+  - [health](/examples/health/)
+  - [security](/examples/security/)
+  - [websocket](/examples/websocket/)
+
+## References
+
+### Gin
 https://gin-gonic.com/
 
 https://ithelp.ithome.com.tw/articles/10244740
 
 https://golang.com.tw/doc/tutorial/web-service-gin
 
-## Websocket
+### Websocket
 https://willh.gitbook.io/build-web-application-with-golang-zhtw/08.0/08.2
 
 https://github.com/gorilla/websocket
