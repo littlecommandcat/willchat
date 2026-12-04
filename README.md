@@ -1,4 +1,14 @@
-# How to use
+# WillChat
+
+![Rust](https://img.shields.io/badge/Rust-1.99.1-000000.svg?logo=rust&logoColor=dark)
+![Python](https://img.shields.io/badge/python-3.12-blue.svg?logo=Python&logoColor=dark)
+![Go](https://img.shields.io/badge/go-1.27.3-00ADD8?style=flatsquare&logo=go&logoColor=dark)
+![Node](https://img.shields.io/badge/Node.js-26.13.1-5FA04E?logo=nodedotjs&logoColor=dark)
+
+> [!WARNING]
+> This repository is still a study project. Please **do not** open any pull requests before 2026/12/31
+
+## How to use
 
 See examples [here](examples/example.md)
 
@@ -44,8 +54,8 @@ docker compose down -v
 
 ## Apps
 
-- [Web](/apps/web/) (Still empty)
-  - [md](/apps/web/README.md)
+- [Web](/apps/web/)
+  - [React](/apps/web/README.md)
 
 - [Desktop](/apps/desktop/)
   - [Python](/apps/desktop/python/)
@@ -63,6 +73,7 @@ docker compose down -v
 ## References
 
 ### Gin
+
 https://gin-gonic.com/
 
 https://ithelp.ithome.com.tw/articles/10244740
@@ -70,6 +81,7 @@ https://ithelp.ithome.com.tw/articles/10244740
 https://golang.com.tw/doc/tutorial/web-service-gin
 
 ### Websocket
+
 https://willh.gitbook.io/build-web-application-with-golang-zhtw/08.0/08.2
 
 https://github.com/gorilla/websocket
@@ -77,3 +89,13 @@ https://github.com/gorilla/websocket
 https://ithelp.ithome.com.tw/articles/10305994
 
 https://golangbot.com/go-websocket-server/
+
+## Contributors
+
+<a href="https://github.com/littlecommandcat/willchat/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=littlecommandcat/willchat" alt="Contributors">
+</a>
+
+## LICENSE
+
+This project is licensed under the [GNU General Public License v3.0](/LICENSE), allowing you to freely copy, modify, and use it in your projects under the same license
