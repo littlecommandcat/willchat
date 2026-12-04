@@ -16,6 +16,8 @@ const errorCodeMap: Record<string, string> = {
   reply_message_not_found: "回覆的訊息不存在",
   not_message_author: "只有訊息作者才能刪除",
   redis_unavailable: "伺服器暫時無法使用，請稍後再試",
+  database_unavailable: "伺服器暫時無法使用，請稍後再試",
+  already_group_member: "你已經是此群組的成員",
   invalid_request: "要求內容不正確",
   not_allowed: "沒有權限執行此操作",
 };
@@ -78,7 +80,7 @@ export default function Chat({ token, onLogout }: { token: string; onLogout: () 
     setGroups((previous) => records.map((group) => ({
       id: group.group_id,
       name: group.name || group.group_id,
-      owner_id: group.owner_id || "",
+      owner_id: group.owner?.id || "",
       members: [member, ...(previous.find((g) => g.id === group.group_id)?.members || [])
         .filter((m) => m.id !== member.id)],
     })));
@@ -101,22 +103,24 @@ export default function Chat({ token, onLogout }: { token: string; onLogout: () 
       if ((messageVersion.current[groupId] || 0) !== version) return;
       const messages = [...(result.data.messages || [])].sort((a, b) => a.timestamp - b.timestamp);
       setMessagesByGroup((prev) => ({ ...prev, [groupId]: messages }));
-      const ids = Array.from(new Set(messages.slice(-6).map((msg) => msg.authorid)));
-      for (const id of ids) {
-        if (activeGroupRef.current !== groupId) break;
-        const author = await api.getMember(groupId, id);
-        if (author.ok) rememberMembers(groupId, [author.data.member]);
-      }
+      rememberMembers(groupId, messages.map((msg) => msg.author));
     },
     [rememberMembers, showToast]
   );
 
+  const loadMembers = useCallback(async (groupId: string) => {
+    const result = await api.getMembers(groupId);
+    if (!result.ok) { showToast(friendlyError(result, "載入成員失敗")); return; }
+    setGroups((previous) => previous.map((group) => group.id === groupId
+      ? { ...group, members: result.data.members || [] } : group));
+  }, [showToast]);
+
   const selectGroup = useCallback(
     async (id: string) => {
       setActiveGroupId(id);
-      await loadMessages(id);
+      await Promise.all([loadMessages(id), loadMembers(id)]);
     },
-    [loadMessages]
+    [loadMessages, loadMembers]
   );
 
   const saveMessage = useCallback((gid: string, msg: Message) => {
@@ -135,12 +139,17 @@ export default function Chat({ token, onLogout }: { token: string; onLogout: () 
       const member = payload?.member;
       switch (event) {
         case "ready":
-          setOnline(new Set(payload?.online || []));
+          setOnline(new Set((payload?.online || []).map((member) => member.id)));
           await applyState();
-          if (activeGroupRef.current) await loadMessages(activeGroupRef.current);
+          if (activeGroupRef.current) await Promise.all([
+            loadMessages(activeGroupRef.current), loadMembers(activeGroupRef.current),
+          ]);
           break;
         case "message_send": {
-          if (gid && msg) saveMessage(gid, msg);
+          if (gid && msg) {
+            saveMessage(gid, msg);
+            rememberMembers(gid, [msg.author]);
+          }
           break;
         }
         case "message_delete": {
@@ -214,7 +223,7 @@ export default function Chat({ token, onLogout }: { token: string; onLogout: () 
           break;
       }
     },
-    [applyState, loadMessages, onLogout, rememberMembers, saveMessage]
+    [applyState, loadMessages, loadMembers, onLogout, rememberMembers, saveMessage]
   );
 
   useEffect(() => {
@@ -230,7 +239,7 @@ export default function Chat({ token, onLogout }: { token: string; onLogout: () 
     if (actionBusy) return;
     const name = window.prompt("請輸入群組名稱：", "");
     if (name === null) return;
-    if (name.trim().length < 1 || name.trim().length > 50) { showToast("群組名稱長度需為 1～50 字元"); return; }
+    if (Array.from(name.trim()).length < 1 || Array.from(name.trim()).length > 100) { showToast("群組名稱長度需為 1～100 字元"); return; }
     setActionBusy(true);
     let result;
     try { result = await api.createGroup(name.trim()); }
@@ -340,7 +349,7 @@ export default function Chat({ token, onLogout }: { token: string; onLogout: () 
     if (actionBusy || !activeGroupId) return;
     const text = draft.trim();
     if (!text) return;
-    if (text.length > 2000) { showToast("訊息不可超過 2000 字元"); return; }
+    if (Array.from(text).length > 4000) { showToast("訊息不可超過 4000 字元"); return; }
     setActionBusy(true);
     let result;
     try { result = await api.sendMessage(activeGroupId, text); }
@@ -460,8 +469,8 @@ export default function Chat({ token, onLogout }: { token: string; onLogout: () 
             </div>
           ) : (
             activeMessages.map((msg) => {
-              const own = msg.authorid === currentUser.id;
-              const author = activeGroup?.members.find((m) => m.id === msg.authorid)?.name || "成員";
+              const own = msg.author.id === currentUser.id;
+              const author = activeGroup?.members.find((m) => m.id === msg.author.id)?.name || msg.author.name || "成員";
               return (
                 <div key={msg.id} className={`message ${own ? "own" : "other"}`}>
                   <div className="meta">
@@ -496,7 +505,7 @@ export default function Chat({ token, onLogout }: { token: string; onLogout: () 
               placeholder={activeGroup ? `傳訊息到 ${activeGroup.name}` : "輸入訊息..."}
               disabled={!activeGroup}
               value={draft}
-              maxLength={2000}
+              maxLength={8000}
               onChange={(e) => setDraft(e.currentTarget.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.nativeEvent.isComposing) sendMessage();

@@ -75,9 +75,9 @@ export default function Login({ onLogin, onNavigateRegister }: Props) {
         </button>
         <p>
           還沒有帳號？
-          <a href="#" onClick={(e) => { e.preventDefault(); onNavigateRegister(); }}>
+          <button type="button" className="auth-link" onClick={onNavigateRegister}>
             立即註冊
-          </a>
+          </button>
         </p>
         <p className="auth-message" role="status">{message}</p>
       </form>

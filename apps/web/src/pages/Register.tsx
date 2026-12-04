@@ -102,9 +102,9 @@ export default function Register({ onDone }: Props) {
         </button>
         <p>
           已有帳號？
-          <a href="#" onClick={(e) => { e.preventDefault(); onDone(false); }}>
+          <button type="button" className="auth-link" onClick={() => onDone(false)}>
             返回登入
-          </a>
+          </button>
         </p>
         <p className="auth-message" role="status">{message}</p>
       </form>

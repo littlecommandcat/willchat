@@ -14,17 +14,17 @@ export interface Group {
 
 export interface Message {
   id: string;
-  authorid: string;
+  author: Member;
   content: string;
   timestamp: number;
   attachments?: { data?: string; mime_type?: string }[];
-  reply_to?: { authorid?: string; content?: string };
+  reply_to?: { author?: Member; content?: string };
 }
 
 interface GroupRecord {
   group_id: string;
   name?: string;
-  owner_id?: string;
+  owner?: Member;
 }
 
 export interface Account extends Member {
@@ -32,7 +32,7 @@ export interface Account extends Member {
 }
 
 type ApiResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string };
-const baseUrl = (process.env.REACT_APP_API_URL || "").replace(/\/+$/, "");
+const baseUrl = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 
 async function request<T = unknown>(path: string, method = "GET", body?: object): Promise<ApiResult<T>> {
   const headers = new Headers();
@@ -46,6 +46,9 @@ async function request<T = unknown>(path: string, method = "GET", body?: object)
       headers,
       body: body ? JSON.stringify(body) : undefined,
     });
+    if (response.ok && response.status === 204) {
+      return { ok: true, data: undefined as T };
+    }
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.status !== "ok") {
       return {
@@ -73,6 +76,8 @@ export const api = {
   getMessages: (id: string) => request<{ messages: Message[] }>(`${groupPath(id)}/messages?amount=50`),
   getMember: (groupId: string, memberId: string) =>
     request<{ member: Member }>(`${groupPath(groupId)}/members/${encodeURIComponent(memberId)}`),
+  getMembers: (groupId: string) =>
+    request<{ members: Member[] }>(`${groupPath(groupId)}/members`),
   sendMessage: (id: string, content: string) =>
     request<{ message: Message }>(`${groupPath(id)}/messages`, "POST", { content }),
   createGroup: (name: string) => request("/api/groups", "POST", { name }),
@@ -89,7 +94,7 @@ export interface ServerEvent {
     member?: Account;
     group?: GroupRecord;
     message?: Message;
-    online?: string[];
+    online?: Member[];
   };
 }
 
@@ -102,12 +107,24 @@ export function connectEvents(
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set("token", token);
   let stopped = false;
-  let socket: WebSocket;
-  let retry: ReturnType<typeof setTimeout>;
+  let socket: WebSocket | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+
+  function reconnect() {
+    if (stopped) return;
+    onStatus("connecting");
+    retry = setTimeout(connect, 3000);
+  }
 
   function connect() {
+    if (stopped) return;
     onStatus("connecting");
-    socket = new WebSocket(url);
+    try {
+      socket = new WebSocket(url);
+    } catch {
+      reconnect();
+      return;
+    }
     socket.onopen = () => { if (!stopped) onStatus("connected"); };
     socket.onmessage = ({ data }) => {
       if (stopped || typeof data !== "string") return;
@@ -115,17 +132,13 @@ export function connectEvents(
       try { event = JSON.parse(data); } catch { return; }
       if (typeof event?.event === "string") onEvent(event);
     };
-    socket.onclose = () => {
-      if (stopped) return;
-      onStatus("connecting");
-      retry = setTimeout(connect, 3000);
-    };
+    socket.onclose = reconnect;
   }
 
   connect();
   return () => {
     stopped = true;
     clearTimeout(retry);
-    socket.close();
+    socket?.close();
   };
 }
