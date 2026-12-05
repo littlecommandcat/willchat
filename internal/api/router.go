@@ -15,7 +15,8 @@ var enableProxyChecker = false
 var ipList = make(map[string]int)
 
 func Router(db *pgxpool.Pool) (*gin.Engine, error) {
-	r := gin.Default()
+	r := gin.New()
+	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{SkipQueryString: true}), gin.Recovery())
 	if enableProxyChecker {
 		log.Print("Enabled proxy checker")
 		r.Use(middleware.ProxyChecker())
@@ -65,7 +66,7 @@ func Router(db *pgxpool.Pool) (*gin.Engine, error) {
 	// protected.GET("/:group_id/message", middleware.RateLimit(5, 5*time.Second), chatService.GetMessage)
 
 	// Websocket
-	r.GET("/ws", middleware.RateLimitToken(10, 10*time.Second), middleware.RateLimitIP(25, 10*time.Second), chatService.WebSocket)
+	r.GET("/ws", middleware.RateLimitIP(25, 10*time.Second), chatService.WebSocket)
 
 	return r, nil
 }

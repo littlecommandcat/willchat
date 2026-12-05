@@ -20,6 +20,8 @@ const (
 	jpegQuality              = 80
 	minJPEGQuality           = 30
 	maxMultipartMemory       = 32 << 20
+	maxMessageJSONBytes      = maxAttachmentsPerMessage*maxAttachmentBytes*4/3 + 1<<20
+	maxDecodePixels          = 25_000_000
 )
 
 var (
@@ -36,6 +38,11 @@ func compressImage(data []byte, maxKB int) ([]byte, string, int, int, error) {
 
 	if maxKB <= 0 {
 		return nil, "", 0, 0, errors.New("invalid max image size")
+	}
+
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width <= 0 || config.Height <= 0 || config.Width*config.Height > maxDecodePixels {
+		return nil, "", 0, 0, errUnsupportedImage
 	}
 
 	source, format, err := image.Decode(bytes.NewReader(data))

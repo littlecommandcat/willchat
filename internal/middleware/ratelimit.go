@@ -18,6 +18,7 @@ const (
 
 func GlobalIPLimitBlock(ipList map[string]*core.IpLimit) gin.HandlerFunc {
 	var mu sync.Mutex
+	var lastSweep time.Time
 
 	return func(c *gin.Context) {
 		ip := c.ClientIP()
@@ -25,6 +26,14 @@ func GlobalIPLimitBlock(ipList map[string]*core.IpLimit) gin.HandlerFunc {
 
 		var blocked bool
 		mu.Lock()
+		if now.Sub(lastSweep) >= maxTimeLimit {
+			lastSweep = now
+			for key, entry := range ipList {
+				if !entry.Locked && now.Sub(entry.LastTime) >= maxTimeLimit {
+					delete(ipList, key)
+				}
+			}
+		}
 		limit, ok := ipList[ip]
 		if !ok {
 			ipList[ip] = &core.IpLimit{
@@ -66,6 +75,7 @@ func GlobalIPLimitBlock(ipList map[string]*core.IpLimit) gin.HandlerFunc {
 func RateLimitToken(max int, window time.Duration) gin.HandlerFunc {
 	var mu sync.Mutex
 	requestsToken := make(map[string][]time.Time)
+	var lastSweep time.Time
 	return func(c *gin.Context) {
 		auth := c.GetHeader("Authorization")
 
@@ -75,6 +85,10 @@ func RateLimitToken(max int, window time.Duration) gin.HandlerFunc {
 		// }
 		now := time.Now()
 		mu.Lock()
+		if now.Sub(lastSweep) >= window {
+			lastSweep = now
+			pruneStale(requestsToken, now, window)
+		}
 
 		// Token ratelimit
 		timesToken := requestsToken[token]
@@ -110,10 +124,15 @@ func RateLimitToken(max int, window time.Duration) gin.HandlerFunc {
 func RateLimitIP(max int, window time.Duration) gin.HandlerFunc {
 	var mu sync.Mutex
 	requestsIp := make(map[string][]time.Time)
+	var lastSweep time.Time
 	return func(c *gin.Context) {
 		ip := c.ClientIP()
 		now := time.Now()
 		mu.Lock()
+		if now.Sub(lastSweep) >= window {
+			lastSweep = now
+			pruneStale(requestsIp, now, window)
+		}
 
 		// Ip ratelimit
 		timesIp := requestsIp[ip]
@@ -144,5 +163,13 @@ func RateLimitIP(max int, window time.Duration) gin.HandlerFunc {
 
 		mu.Unlock()
 		c.Next()
+	}
+}
+
+func pruneStale(requests map[string][]time.Time, now time.Time, window time.Duration) {
+	for key, times := range requests {
+		if len(times) == 0 || now.Sub(times[len(times)-1]) >= window {
+			delete(requests, key)
+		}
 	}
 }

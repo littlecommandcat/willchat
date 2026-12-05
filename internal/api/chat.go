@@ -61,16 +61,6 @@ func (s *ChatService) CreateGroup(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, "invalid_group_name", "group name must be between 1 and 100 characters")
 		return
 	}
-	canCreate, err := s.auth.canCreateGroup(memberID)
-	if err != nil {
-		writeError(c, http.StatusServiceUnavailable, "database_unavailable", errDatabaseUnavailable.Error())
-		return
-	}
-	if !canCreate {
-		writeError(c, http.StatusConflict, "group_limit_reached", "a member can create at most 15 groups")
-		return
-	}
-
 	owner, err := s.auth.memberByID(memberID)
 	if err != nil {
 		writeError(c, http.StatusServiceUnavailable, "database_unavailable", errDatabaseUnavailable.Error())
@@ -91,6 +81,22 @@ func (s *ChatService) CreateGroup(c *gin.Context) {
 		return
 	}
 	defer tx.Rollback(context.Background())
+
+	var owned int
+	if _, err := tx.Exec(context.Background(),
+		`SELECT 1 FROM members WHERE id = $1 FOR UPDATE`, memberID); err != nil {
+		writeError(c, http.StatusServiceUnavailable, "database_unavailable", errDatabaseUnavailable.Error())
+		return
+	}
+	if err := tx.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM groups WHERE owner_id = $1`, memberID).Scan(&owned); err != nil {
+		writeError(c, http.StatusServiceUnavailable, "database_unavailable", errDatabaseUnavailable.Error())
+		return
+	}
+	if owned >= maxOwnedGroups {
+		writeError(c, http.StatusConflict, "group_limit_reached", "a member can create at most 15 groups")
+		return
+	}
 
 	if _, err := tx.Exec(context.Background(),
 		`INSERT INTO groups (id, name, owner_id, created_at) VALUES ($1, $2, $3, $4)`,
@@ -348,6 +354,9 @@ func (s *ChatService) SendMessage(c *gin.Context) {
 	var replyTo *core.ReplyTo
 	if request.ReplyToID != "" {
 		original, err := s.findMessage(groupID, s.snowflake.ToSnowflake(request.ReplyToID))
+		if err == nil && original.Status == core.MessageStatusEnum.Deleted {
+			err = errMessageNotFound
+		}
 		switch {
 		case errors.Is(err, errMessageNotFound):
 			writeError(c, http.StatusBadRequest, "reply_message_not_found", "the message being replied to was not found")
@@ -379,7 +388,7 @@ func (s *ChatService) SendMessage(c *gin.Context) {
 
 	groupRecord, _ := s.auth.getGroup(groupID)
 	responseGroup := toGroupResponse(s.snowflake, groupRecord)
-	responseMessage, err := s.toMessageResponse(message)
+	responseMessage, err := s.toMessageResponse(message, memberCache{})
 	if err != nil {
 		writeError(c, http.StatusServiceUnavailable, "database_unavailable", errDatabaseUnavailable.Error())
 		return
@@ -431,7 +440,7 @@ func (s *ChatService) DeleteMessage(c *gin.Context) {
 
 	groupRecord, _ := s.auth.getGroup(groupID)
 	responseGroup := toGroupResponse(s.snowflake, groupRecord)
-	responseMessage, err := s.toMessageResponse(message)
+	responseMessage, err := s.toMessageResponse(message, memberCache{})
 	if err != nil {
 		writeError(c, http.StatusServiceUnavailable, "database_unavailable", errDatabaseUnavailable.Error())
 		return
@@ -483,11 +492,12 @@ func (s *ChatService) GetMessages(c *gin.Context) {
 	}
 
 	messageResponses := make([]messageResponse, 0, len(messages))
+	members := memberCache{}
 	for _, message := range messages {
 		if message.Status == core.MessageStatusEnum.Deleted {
 			continue
 		}
-		response, err := s.toMessageResponse(message)
+		response, err := s.toMessageResponse(message, members)
 		if err != nil {
 			writeError(c, http.StatusServiceUnavailable, "database_unavailable", errDatabaseUnavailable.Error())
 			return
@@ -538,7 +548,7 @@ func (s *ChatService) getMessage(c *gin.Context, groupID string, memberID string
 		writeError(c, http.StatusNotFound, "message_not_found", "message not found")
 		return
 	}
-	response, err := s.toMessageResponse(message)
+	response, err := s.toMessageResponse(message, memberCache{})
 	if err != nil {
 		writeError(c, http.StatusServiceUnavailable, "database_unavailable", errDatabaseUnavailable.Error())
 		return
@@ -679,7 +689,20 @@ func toGroupResponse(snowflake *core.Snowflake, group groupRecord) groupResponse
 	return response
 }
 
-func (s *ChatService) toMessageResponse(message core.Message) (messageResponse, error) {
+type memberCache map[string]memberResponse
+
+func (s *ChatService) cachedMember(cache memberCache, id string) (memberResponse, error) {
+	if member, ok := cache[id]; ok {
+		return member, nil
+	}
+	member, err := s.auth.publicMemberByID(id)
+	if err == nil {
+		cache[id] = member
+	}
+	return member, err
+}
+
+func (s *ChatService) toMessageResponse(message core.Message, members memberCache) (messageResponse, error) {
 	response := messageResponse{
 		Content:   message.Content,
 		Id:        s.snowflake.ToMessageID(message.Id),
@@ -688,7 +711,7 @@ func (s *ChatService) toMessageResponse(message core.Message) (messageResponse, 
 		Status:    message.Status,
 	}
 	if message.AuthorId != "" {
-		author, err := s.auth.publicMemberByID(message.AuthorId)
+		author, err := s.cachedMember(members, message.AuthorId)
 		if err != nil {
 			return messageResponse{}, err
 		}
@@ -702,7 +725,11 @@ func (s *ChatService) toMessageResponse(message core.Message) (messageResponse, 
 			Height:   attachment.Height,
 			Size:     attachment.Size,
 		}
-		data, err := s.loadAttachment(attachment.Id)
+		data := attachment.Data
+		var err error
+		if data == nil {
+			data, err = s.loadAttachment(attachment.Id)
+		}
 		if err == nil {
 			external.Data = base64.StdEncoding.EncodeToString(data)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -711,7 +738,7 @@ func (s *ChatService) toMessageResponse(message core.Message) (messageResponse, 
 		response.Attachments = append(response.Attachments, external)
 	}
 	if message.ReplyTo != nil {
-		author, err := s.auth.publicMemberByID(message.ReplyTo.AuthorId)
+		author, err := s.cachedMember(members, message.ReplyTo.AuthorId)
 		if err != nil {
 			return messageResponse{}, err
 		}
@@ -808,7 +835,7 @@ func (s *ChatService) storeAttachments(images [][]byte) ([]core.Attachment, erro
 
 func (s *ChatService) storeAttachment(data []byte, mimeType string, width, height int) (core.Attachment, error) {
 	id := s.snowflake.Next()
-	attachment := core.Attachment{Id: id, MimeType: mimeType, Width: width, Height: height, Size: len(data)}
+	attachment := core.Attachment{Id: id, MimeType: mimeType, Width: width, Height: height, Size: len(data), Data: data}
 	if _, err := s.db.Exec(context.Background(), `
 		INSERT INTO attachments (id, mime_type, width, height, size, data)
 		VALUES ($1, $2, $3, $4, $5, $6)`,
@@ -909,17 +936,39 @@ func (s *ChatService) getMessages(groupID string, amount int) ([]core.Message, e
 				Type:     core.MessageType(*replyToType),
 			}
 		}
-		attachments, err := s.loadMessageAttachments(m.Id)
-		if err != nil {
-			return nil, err
-		}
-		m.Attachments = attachments
 		messages = append(messages, m)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return messages, nil
+	rows.Close()
+
+	ids := make([]string, len(messages))
+	index := make(map[string]int, len(messages))
+	for i, m := range messages {
+		ids[i] = m.Id
+		index[m.Id] = i
+	}
+	attachmentRows, err := s.db.Query(context.Background(), `
+		SELECT ma.message_id, a.id, a.mime_type, a.width, a.height, a.size, a.data
+		FROM message_attachments ma
+		JOIN attachments a ON a.id = ma.attachment_id
+		WHERE ma.message_id = ANY($1)
+		ORDER BY a.id`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer attachmentRows.Close()
+	for attachmentRows.Next() {
+		var messageID string
+		var a core.Attachment
+		if err := attachmentRows.Scan(&messageID, &a.Id, &a.MimeType, &a.Width, &a.Height, &a.Size, &a.Data); err != nil {
+			return nil, err
+		}
+		i := index[messageID]
+		messages[i].Attachments = append(messages[i].Attachments, a)
+	}
+	return messages, attachmentRows.Err()
 }
 
 func validateMessageContent(value string) (string, error) {
@@ -1006,6 +1055,7 @@ func parseSendMessageRequest(c *gin.Context) (sendMessageInput, error) {
 	if strings.HasPrefix(c.ContentType(), "multipart/form-data") {
 		return parseMultipartMessage(c)
 	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxMessageJSONBytes)
 	var request sendMessageRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
 		return sendMessageInput{}, err
@@ -1084,7 +1134,7 @@ func writeSendMessageError(c *gin.Context, err error) {
 	var maxBytesError *http.MaxBytesError
 	switch {
 	case errors.As(err, &maxBytesError):
-		writeError(c, http.StatusRequestEntityTooLarge, "attachment_too_large", "attachments must not exceed 25 MB in total")
+		writeError(c, http.StatusRequestEntityTooLarge, "attachment_too_large", "request body is too large")
 	case errors.Is(err, errTooManyAttachments):
 		writeError(c, http.StatusBadRequest, "too_many_attachments", "a message can have at most 4 attachments")
 	case errors.Is(err, errAttachmentTooLarge):

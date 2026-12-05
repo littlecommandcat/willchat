@@ -4,16 +4,16 @@ import (
 	"encoding/json"
 	"log"
 	"sync"
+	"sync/atomic"
 )
 
-var (
-	ConnectionCount int = 0
-)
+var ConnectionCount atomic.Int64
 
 type Client struct {
 	MemberID string
 	GroupID  []string
 	Send     chan []byte
+	member   any
 }
 
 type Hub struct {
@@ -21,7 +21,6 @@ type Hub struct {
 	mu             sync.Mutex
 	clients        map[*Client]struct{}
 	members        map[string]map[*Client]struct{}
-	closed         map[*Client]struct{}
 }
 
 // SetMemberResponse configures the public member representation used by presence events.
@@ -31,37 +30,39 @@ func (h *Hub) SetMemberResponse(resolve func(string) (any, error)) {
 	h.memberResponse = resolve
 }
 
-func deleteConnection() {
-	ConnectionCount -= 1
-	if ConnectionCount < 0 {
-		ConnectionCount = 0
+func (h *Hub) resolveMember(memberID string) any {
+	h.mu.Lock()
+	resolve := h.memberResponse
+	h.mu.Unlock()
+	if resolve != nil {
+		member, err := resolve(memberID)
+		if err == nil {
+			return member
+		}
+		log.Printf("presence member lookup failed member_id=%s: %v", memberID, err)
 	}
-}
-
-func addConnection() {
-	ConnectionCount += 1
+	return map[string]string{"id": memberPrefix + memberID}
 }
 
 func NewHub() *Hub {
 	return &Hub{
 		clients: make(map[*Client]struct{}),
 		members: make(map[string]map[*Client]struct{}),
-		closed:  make(map[*Client]struct{}),
 	}
 }
 
 func (h *Hub) Register(memberID string, groupID []string) *Client {
-	client := &Client{MemberID: memberID, GroupID: groupID, Send: make(chan []byte, 16)}
+	client := &Client{MemberID: memberID, GroupID: groupID, Send: make(chan []byte, 16), member: h.resolveMember(memberID)}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.clients[client] = struct{}{}
 	if h.members[memberID] == nil {
-		defer h.presenceLocked(memberID, groupID, WSEventEnum.MemberOnline)
+		defer h.presenceLocked(client.member, memberID, groupID, WSEventEnum.MemberOnline)
 		h.members[memberID] = make(map[*Client]struct{})
 	}
 	h.members[memberID][client] = struct{}{}
 	log.Printf("Register ws as %s, %s", memberID, groupID)
-	addConnection()
+	ConnectionCount.Add(1)
 	return client
 }
 
@@ -69,15 +70,17 @@ func (h *Hub) AddGroup(memberID, groupID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
+	var member any
 	for client := range h.members[memberID] {
+		member = client.member
 		if containsGroup(client.GroupID, groupID) {
 			continue
 		}
 
 		client.GroupID = append(client.GroupID, groupID)
 	}
-	if len(h.members[memberID]) > 0 {
-		h.presenceLocked(memberID, []string{groupID}, WSEventEnum.MemberOnline)
+	if member != nil {
+		h.presenceLocked(member, memberID, []string{groupID}, WSEventEnum.MemberOnline)
 	}
 }
 
@@ -177,31 +180,21 @@ func (h *Hub) BroadcastAll(event WSEvent) {
 }
 
 func (h *Hub) closeLocked(client *Client) {
-	if _, ok := h.closed[client]; ok {
+	if _, ok := h.clients[client]; !ok {
 		return
 	}
-	h.closed[client] = struct{}{}
 	delete(h.clients, client)
 	delete(h.members[client.MemberID], client)
 	close(client.Send)
-	deleteConnection()
+	ConnectionCount.Add(-1)
 	if len(h.members[client.MemberID]) == 0 {
 		delete(h.members, client.MemberID)
-		h.presenceLocked(client.MemberID, client.GroupID, WSEventEnum.MemberOffline)
+		h.presenceLocked(client.member, client.MemberID, client.GroupID, WSEventEnum.MemberOffline)
 	}
 }
 
 // presenceLocked tells everyone sharing a group with memberID that they went online/offline.
-func (h *Hub) presenceLocked(memberID string, groups []string, event wsEventType) {
-	var member any = map[string]string{"id": memberPrefix + memberID}
-	if h.memberResponse != nil {
-		var err error
-		member, err = h.memberResponse(memberID)
-		if err != nil {
-			log.Printf("presence member lookup failed member_id=%s: %v", memberID, err)
-			return
-		}
-	}
+func (h *Hub) presenceLocked(member any, memberID string, groups []string, event wsEventType) {
 	payload, err := json.Marshal(WSEvent{Event: event, Payload: map[string]any{"member": member}})
 	if err != nil {
 		return

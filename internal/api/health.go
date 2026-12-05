@@ -18,7 +18,7 @@ func Health(c *gin.Context) {
 			"message":        "Service is online",
 			"server_version": data.LatestServerVersion,
 			"app_version":    data.LatestAppVersion,
-			"connections":    core.ConnectionCount,
+			"connections":    core.ConnectionCount.Load(),
 		},
 	})
 }

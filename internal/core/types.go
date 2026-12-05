@@ -15,6 +15,7 @@ type Attachment struct {
 	Width    int    `json:"width,omitempty"`
 	Height   int    `json:"height,omitempty"`
 	Size     int    `json:"size"`
+	Data     []byte `json:"-"`
 }
 
 // ReplyTo snapshot

@@ -71,9 +71,6 @@ func (s *Service) Register(c *gin.Context) {
 	request.Name = strings.TrimSpace(request.Name)
 	request.Email = normalizeEmail(request.Email)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	exists, err := s.memberExistsByEmail(request.Email)
 	if err != nil {
 		writeError(c, http.StatusServiceUnavailable, "database_unavailable", errDatabaseUnavailable.Error())
@@ -163,7 +160,9 @@ func (s *Service) Login(c *gin.Context) {
 			return
 		}
 		member.Token = token
-		if err := s.storeMember(s.db, member); err != nil {
+		if _, err := s.db.Exec(context.Background(),
+			`UPDATE members SET token = $1 WHERE id = $2`, token, s.snowflake.ToSnowflake(member.Id)); err != nil {
+			log.Printf("db member token write failed id=%s: %v", member.Id, err)
 			s.deleteToken(token)
 			writeError(c, http.StatusServiceUnavailable, "database_unavailable", errDatabaseUnavailable.Error())
 			return
@@ -232,9 +231,6 @@ func (s *Service) UpdateProfile(c *gin.Context) {
 	}
 
 	memberID, _ := c.Get("member_id")
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	member, err := s.memberByID(memberID.(string))
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -259,11 +255,9 @@ func (s *Service) UpdateProfile(c *gin.Context) {
 		return
 	}
 
-	if err := s.storeMember(s.db, member); err != nil {
-		if isDuplicateEmailError(err) {
-			writeError(c, http.StatusConflict, "email_already_registered", "email is already registered")
-			return
-		}
+	if _, err := s.db.Exec(context.Background(),
+		`UPDATE members SET name = $1 WHERE id = $2`, member.Name, s.snowflake.ToSnowflake(member.Id)); err != nil {
+		log.Printf("db member name write failed id=%s: %v", member.Id, err)
 		writeError(c, http.StatusServiceUnavailable, "database_unavailable", errDatabaseUnavailable.Error())
 		return
 	}
@@ -321,9 +315,6 @@ func (s *Service) ResetPassword(c *gin.Context) {
 		writeError(c, http.StatusUnauthorized, "invalid_token", "token is invalid")
 		return
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	member, err := s.memberByID(memberIDValue)
 	if err != nil {

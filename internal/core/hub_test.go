@@ -25,3 +25,17 @@ func TestPresence(t *testing.T) {
 		t.Fatalf("expected offline, got %s", msg)
 	}
 }
+
+func TestUnregisterTwiceIsSafe(t *testing.T) {
+	h := NewHub()
+	before := ConnectionCount.Load()
+	c := h.Register("1", []string{"g"})
+	h.Unregister(c)
+	h.Unregister(c)
+	if got := ConnectionCount.Load(); got != before {
+		t.Fatalf("ConnectionCount = %d, want %d", got, before)
+	}
+	if len(h.clients) != 0 || len(h.members) != 0 {
+		t.Fatal("client still tracked after unregister")
+	}
+}
